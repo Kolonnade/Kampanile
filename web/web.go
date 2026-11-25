@@ -105,6 +105,7 @@ func Handler(o Options) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if f.sw {
 			w.Header().Set("Service-Worker-Allowed", "/")
 		}

@@ -18,14 +18,16 @@ type Subscription struct {
 	Auth     string `json:"auth"`
 }
 
-// Apple reports whether the subscription is Safari's (web.push.apple.com).
-// Safari shows a notification for every push, so it never gets silent ones.
+// Apple reports whether the subscription is Safari's (web.push.apple.com):
+// push.apple.com or a host under it. Safari shows a notification for every
+// push, so it never gets silent ones.
 func (s Subscription) Apple() bool {
 	u, err := url.Parse(s.Endpoint)
 	if err != nil {
 		return false
 	}
-	return strings.HasSuffix(strings.ToLower(u.Hostname()), "push.apple.com")
+	h := strings.ToLower(u.Hostname())
+	return h == "push.apple.com" || strings.HasSuffix(h, ".push.apple.com")
 }
 
 // ErrBadSubscription: the endpoint or keys of a subscription are unusable.

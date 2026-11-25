@@ -420,8 +420,10 @@ func TestApple(t *testing.T) {
 	if !(push.Subscription{Endpoint: "https://web.push.apple.com/QF"}).Apple() {
 		t.Error("apple")
 	}
-	if (push.Subscription{Endpoint: "https://fcm.googleapis.com/x"}).Apple() {
-		t.Error("google")
+	for _, e := range []string{"https://fcm.googleapis.com/x", "https://evilpush.apple.com/x", "https://push.apple.com.evil.example/x"} {
+		if (push.Subscription{Endpoint: e}).Apple() {
+			t.Errorf("%s is not Apple", e)
+		}
 	}
 }
 

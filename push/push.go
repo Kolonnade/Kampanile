@@ -72,7 +72,8 @@ type Sender struct {
 	Topic string
 	// TTL in seconds; 0 is DefaultTTL.
 	TTL int
-	// HTTPClient sends the requests; nil is a client with a 15 s timeout.
+	// HTTPClient sends the requests; nil is a client with a 15 s timeout
+	// that never follows redirects (a 3xx is Failed).
 	HTTPClient HTTPClient
 	// Sleep waits between retries; nil is a context-aware time.Sleep.
 	// Tests replace it.
@@ -87,6 +88,9 @@ type Sender struct {
 // subscription); 429, 5xx and network errors are retried with doubling
 // backoff, honouring Retry-After up to a minute. It logs the push
 // service's host, never the endpoint or keys.
+//
+// Send does not check sub.Endpoint: pass only subscriptions that came
+// through DecodeSubscription (or CheckEndpoint) before they were stored.
 func (s *Sender) Send(ctx context.Context, sub Subscription, body []byte) Result {
 	backoff := s.Backoff
 	if backoff <= 0 {
@@ -240,7 +244,10 @@ func (s *Sender) client() HTTPClient {
 	if s.HTTPClient != nil {
 		return s.HTTPClient
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return &http.Client{
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func (s *Sender) sleep(ctx context.Context, d time.Duration) {
