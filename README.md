@@ -6,7 +6,7 @@ The bell tower of [Kolonnade](https://github.com/Kolonnade). A campanile rang at
 
 Like [Portiko](https://github.com/Kolonnade/Portiko) and [Poikile](https://github.com/Kolonnade/Poikile), the name carries a **K**, and the K stands for **key**. Web push runs on keys: your server signs every push with its VAPID key pair, each browser hands over its own key and secret so every message is encrypted to that one device, and unsubscribe links are signed with an HMAC key.
 
-> **Status: starting.** The code is being extracted from [Agora](https://github.com/Kolonnade/Agora)'s push and digest (issue [0001](issues/0001.md)). Nothing is tagged yet.
+> **Status: extracted from [Agora](https://github.com/Kolonnade/Agora); not tagged yet** (issue [0001](issues/0001.md)).
 
 ## What it does
 
@@ -24,13 +24,38 @@ Kampanile never decides who is told about what, and it has no database. Your app
 
 It doesn't send email. Apps send their own mail; the unsubscribe helpers work for both.
 
-## Packages (planned)
+## Packages
 
-- `vapid`: key generation, env config, the key-pair check.
-- `push`: the sender, endpoint allowlist, payload builder, the `Subscriptions` interface.
-- `schedule`: next due time, quiet hours, the "soon" path.
-- `unsubscribe`: tokens and `List-Unsubscribe` headers.
-- `web`: the embedded `sw.js` and subscribe script, and an `http.Handler` that serves them at root scope.
+- `vapid`: generate a key pair, load it from the environment (all three or none), check the pair; the private key never prints.
+- `push`: the sender with retries, the endpoint allowlist, subscription decoding, the payload builder, the `Subscriptions` interface and its poller, and a reference schema.
+- `schedule`: next daily or weekly due time in a time zone, once-a-day checks, quiet hours, the "soon" path.
+- `unsubscribe`: signed one-click tokens and `List-Unsubscribe` headers.
+- `web`: the embedded `sw.js` and subscribe module, and an `http.Handler` that serves them at root scope.
+
+```go
+keys, err := vapid.FromEnv() // VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
+if err != nil {
+	log.Fatal(err)
+}
+
+h := web.Handler(web.Options{Title: "My app", Icon: "/icon-192.png"})
+mux.Handle("GET /sw.js", h)
+mux.Handle("GET /kampanile/", h) // /kampanile/subscribe.js
+
+if keys.On() {
+	s := &push.Sender{Keys: keys, Topic: "unread"}
+	go s.Run(ctx, mySubscriptions, 0) // your store implements push.Subscriptions
+}
+
+// The evening digest: next 19:00 in their zone, DST-safe.
+due := schedule.NextLocal(time.Now(), user.TimeZone, 19)
+
+// One-click unsubscribe in the email.
+key := unsubscribe.Key(serverSecret, "myapp/digest-unsubscribe")
+link := baseURL + "/unsubscribe/" + unsubscribe.Token(key, "email_digest", user.ID)
+headers := unsubscribe.Headers(link)
+_, _ = due, headers
+```
 
 Import path: `github.com/Kolonnade/Kampanile`.
 
