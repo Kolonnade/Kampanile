@@ -112,17 +112,24 @@ export function listenForNavigate() {
   return function () { sw.removeEventListener('message', handler); };
 }
 
-/** closeShown closes this browser's shown notifications and its app badge:
- * the person is back. It never registers the worker. */
-export function closeShown() {
+/** closeShown closes this browser's shown notifications: the person is back.
+ * With {tag} it closes only those with exactly that tag (e.g. the page now on
+ * screen) and leaves the app badge alone; with no tag it closes all and clears
+ * the badge. {badge: true|false} overrides the badge choice. It never
+ * registers the worker. */
+export function closeShown({ tag, badge } = {}) {
   var n = nav();
+  var hasTag = typeof tag === 'string' && tag !== '';
+  var clearBadge = badge === undefined ? !hasTag : badge === true;
   if (n.serviceWorker && n.serviceWorker.getRegistration) {
     n.serviceWorker.getRegistration('/').then(function (reg) {
       if (!reg || !reg.getNotifications) { return; }
-      return reg.getNotifications().then(function (list) { list.forEach(function (x) { x.close(); }); });
+      return reg.getNotifications(hasTag ? { tag: tag } : undefined).then(function (list) {
+        list.filter(function (x) { return !hasTag || x.tag === tag; }).forEach(function (x) { x.close(); });
+      });
     })['catch'](function () {});
   }
-  if (n.clearAppBadge) {
+  if (clearBadge && n.clearAppBadge) {
     try { n.clearAppBadge()['catch'](function () {}); } catch (e) {}
   }
 }

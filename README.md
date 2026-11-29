@@ -17,6 +17,7 @@ Like [Portiko](https://github.com/Kolonnade/Portiko) and [Poikile](https://githu
 - **Schedule.** Work out the next due time for "every evening at 19:00" or "Saturdays at 14:00" in an IANA time zone, safely across daylight-saving changes, with quiet hours and a "soon, but not now" path.
 - **Unsubscribe.** Make and check stateless HMAC tokens for one-click unsubscribe links, with the RFC 8058 headers.
 - **Browser.** Serve an embedded service worker and subscribe script: permission asked only on a click (Safari), the iOS Home Screen path, and a tap that opens the right page in a tab you already have.
+  When the person is back, `closeShown()` closes every shown notification and clears the badge; `closeShown({ tag: 'group-42' })` closes only those with exactly that tag and leaves the badge alone (`badge: true` clears it too).
 
 ## What it does not do
 

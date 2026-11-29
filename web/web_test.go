@@ -140,3 +140,81 @@ func TestSWGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseShown(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	dir := t.TempDir()
+	sub, err := os.ReadFile("subscribe.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := `
+const rec = { closed: [], badge: 0, registered: 0 };
+function makeNav(withSW) {
+  const fake = { clearAppBadge() { rec.badge++; return Promise.resolve(); } };
+  if (withSW) {
+    fake.serviceWorker = {
+      register() { rec.registered++; throw new Error('register called'); },
+      getRegistration() {
+        return Promise.resolve({
+          getNotifications() {
+            return Promise.resolve(['group-1', 'group-2', 'group-12'].map(tag => ({ tag, close() { rec.closed.push(tag); } })));
+          },
+        });
+      },
+    };
+  }
+  return fake;
+}
+function setNav(v) { Object.defineProperty(globalThis, 'navigator', { value: v, configurable: true, writable: true }); }
+const m = await import('./subscribe.mjs');
+const cases = [[true, undefined], [true, { tag: 'group-1' }], [true, { tag: 'group-1', badge: true }], [true, { badge: false }], [false, { tag: 'x' }]];
+for (const [sw, arg] of cases) {
+  rec.closed = []; rec.badge = 0; rec.registered = 0;
+  setNav(makeNav(sw));
+  m.closeShown(arg);
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+  console.log(JSON.stringify(rec));
+}
+`
+	for name, b := range map[string][]byte{"subscribe.mjs": sub, "run.mjs": []byte(run)} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(node, "run.mjs")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	type result struct {
+		Closed     []string `json:"closed"`
+		Badge      int      `json:"badge"`
+		Registered int      `json:"registered"`
+	}
+	want := []result{
+		{[]string{"group-1", "group-2", "group-12"}, 1, 0},
+		{[]string{"group-1"}, 0, 0},
+		{[]string{"group-1"}, 1, 0},
+		{[]string{"group-1", "group-2", "group-12"}, 0, 0},
+		{[]string{}, 0, 0},
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(want), out)
+	}
+	for i, line := range lines {
+		var got result
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatalf("case %d: %v: %q", i+1, err, line)
+		}
+		if strings.Join(got.Closed, ",") != strings.Join(want[i].Closed, ",") || got.Badge != want[i].Badge || got.Registered != want[i].Registered {
+			t.Errorf("case %d: got %+v, want %+v", i+1, got, want[i])
+		}
+	}
+}
