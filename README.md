@@ -65,7 +65,7 @@ Import these; don't copy them. If you need something that isn't exported, open a
 ## Used by
 
 - [Agora](https://github.com/Kolonnade/Agora), where this code started.
-- Couple Dozen groups (CommunityBackend and GroupsWeb).
+- Another app, with a Go backend and a separate web app.
 
 ## License
 

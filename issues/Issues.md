@@ -1,6 +1,6 @@
 # Kampanile
 
-Issues for Kampanile: the Go library for web push and scheduled notifications (`github.com/Kolonnade/Kampanile`). Requests from the apps that import it (Agora, Couple Dozen's CommunityBackend and GroupsWeb) belong here: a missing public API is an issue here, never a local copy in the app.
+Issues for Kampanile: the Go library for web push and scheduled notifications (`github.com/Kolonnade/Kampanile`). Requests from the apps that import it (such as Agora) belong here: a missing public API is an issue here, never a local copy in the app.
 
 This file is the local guide for managing issues in this project. The companion Mac app (Issues.app) watches the `issues/` folder and renders the current state. Markdown files (and `project.json`) are the source of truth — there is no generated artifact or index to keep in sync.
 
@@ -233,7 +233,7 @@ Status flow: `open` → `in-progress` → `resolved`. **Never set `closed`** —
 ### Build / verify command for this project
 
 - `go vet ./... && go test ./...` from the repo root.
-- Changes to the embedded `sw.js` or subscribe JS: also check them in an app that imports them (Agora or GroupsWeb), in Safari and Chrome.
+- Changes to the embedded `sw.js` or subscribe JS: also check them in an app that imports them (such as Agora), in Safari and Chrome.
 - No releases without the owner: tags are cut only when Brennan asks.
 
 ### When the subagent can't finish
