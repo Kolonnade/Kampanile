@@ -2,6 +2,7 @@ package push
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,9 @@ var ErrBadSubscription = errors.New("push: bad subscription")
 var DefaultHosts = []string{"googleapis.com", "google.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"}
 
 // CheckEndpoint accepts an https URL on one of hosts (a host or a suffix of
-// it), on the default port.
+// it), on the default port. Google has other services on its domains, some
+// of which run anyone's code (script.google.com), so there only the paths of
+// its push service are accepted.
 func CheckEndpoint(endpoint string, hosts []string) error {
 	if len(endpoint) > 2048 {
 		return fmt.Errorf("%w: endpoint too long", ErrBadSubscription)
@@ -53,16 +56,47 @@ func CheckEndpoint(endpoint string, hosts []string) error {
 	for _, ok := range hosts {
 		ok = strings.ToLower(ok)
 		if h == ok || strings.HasSuffix(h, "."+ok) {
+			if onGoogle(h) && !googlePush(u) {
+				return fmt.Errorf("%w: not a URL of Google's push service", ErrBadSubscription)
+			}
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s is not a known push service", ErrBadSubscription, h)
 }
 
+func onGoogle(host string) bool {
+	for _, d := range []string{"google.com", "googleapis.com"} {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+// googlePush reports whether u has a path of FCM's web push endpoints, and
+// no dot segment that would lead out of it.
+func googlePush(u *url.URL) bool {
+	if strings.Contains(u.Path, "..") {
+		return false
+	}
+	return strings.HasPrefix(u.Path, "/fcm/send/") || strings.HasPrefix(u.Path, "/wp/")
+}
+
+// validKey reports whether p256dh is a point on P-256, uncompressed.
+func validKey(p256dh string) bool {
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(p256dh, "="))
+	if err != nil {
+		return false
+	}
+	_, err = ecdh.P256().NewPublicKey(b)
+	return err == nil
+}
+
 // DecodeSubscription reads what the browser's PushSubscription.toJSON()
 // gives ({endpoint, expirationTime, keys: {p256dh, auth}}; toJSON includes
 // expirationTime, usually null) and checks it: the endpoint against hosts
-// (nil is DefaultHosts), p256dh a 65-byte point and auth 16 bytes. Unknown
+// (nil is DefaultHosts), p256dh a point on P-256 and auth 16 bytes. Unknown
 // fields are refused.
 func DecodeSubscription(data []byte, hosts []string) (Subscription, error) {
 	var in struct {
@@ -91,7 +125,7 @@ func DecodeSubscription(data []byte, hosts []string) (Subscription, error) {
 		}
 		return b
 	}
-	if len(b64(in.Keys.P256dh)) != 65 {
+	if !validKey(in.Keys.P256dh) {
 		return Subscription{}, fmt.Errorf("%w: p256dh must be a 65-byte P-256 key", ErrBadSubscription)
 	}
 	if len(b64(in.Keys.Auth)) != 16 {

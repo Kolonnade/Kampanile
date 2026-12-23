@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -36,6 +37,12 @@ const (
 	DueLimit = 50
 	// DefaultPollEvery is Run's interval.
 	DefaultPollEvery = 20 * time.Second
+	// Workers is how many people RunOnce sends to at the same time.
+	Workers = 8
+	// PersonTimeout is how long RunOnce spends on one person's
+	// subscriptions, retries included, so one slow device can't hold up
+	// everybody's next notifications.
+	PersonTimeout = 2 * time.Minute
 )
 
 // Result is what happened to one push.
@@ -43,7 +50,7 @@ type Result int
 
 const (
 	Delivered Result = iota // the push service took it
-	Gone                    // 404/410: the subscription is dead; delete it
+	Gone                    // 404/410, or a key no push can be encrypted for: delete it
 	Failed                  // anything else, after retries
 )
 
@@ -87,7 +94,8 @@ type Sender struct {
 // 404 and 410 are Gone, not retried (the caller deletes the
 // subscription); 429, 5xx and network errors are retried with doubling
 // backoff, honouring Retry-After up to a minute. It logs the push
-// service's host, never the endpoint or keys.
+// service's host, never the endpoint or keys. A subscription whose key is not
+// a P-256 point can never be sent to: it is Gone at once.
 //
 // Send does not check sub.Endpoint: pass only subscriptions that came
 // through DecodeSubscription (or CheckEndpoint) before they were stored.
@@ -101,6 +109,10 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, body []byte) Result
 		ttl = DefaultTTL
 	}
 	host := hostOf(sub.Endpoint)
+	if !validKey(sub.P256dh) {
+		s.log().Info("push: subscription has an invalid key", "service", host)
+		return Gone
+	}
 	for attempt := 1; ; attempt++ {
 		opts := &webpush.Options{
 			HTTPClient:      s.client(),
@@ -154,6 +166,9 @@ type Batch struct {
 // Due must claim what it returns (for example with FOR UPDATE SKIP LOCKED
 // and marking the items pushed in the same transaction), so several
 // pollers never send the same batch twice: delivery is at most once.
+//
+// RunOnce sends to several people at once, so MarkSuccess and Delete must be
+// safe for concurrent use.
 type Subscriptions interface {
 	Due(ctx context.Context, limit int) ([]Batch, error)
 	MarkSuccess(ctx context.Context, endpoint string) error
@@ -162,6 +177,7 @@ type Subscriptions interface {
 
 // RunOnce claims every due batch and sends it to each of its
 // subscriptions: Delivered marks success, Gone deletes the subscription.
+// It works on up to Workers people at a time, each for at most PersonTimeout.
 // It returns how many batches were sent.
 func (s *Sender) RunOnce(ctx context.Context, subs Subscriptions) int {
 	sent := 0
@@ -171,27 +187,46 @@ func (s *Sender) RunOnce(ctx context.Context, subs Subscriptions) int {
 			s.log().Error("push: due", "err", err)
 			return sent
 		}
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, Workers)
 		for _, b := range batches {
 			body, err := json.Marshal(BuildPayload(b.Message))
 			if err != nil {
 				continue
 			}
-			for _, sub := range b.Subscriptions {
-				switch s.Send(ctx, sub, body) {
-				case Delivered:
-					if err := subs.MarkSuccess(ctx, sub.Endpoint); err != nil {
-						s.log().Error("push: record delivery", "err", err)
-					}
-				case Gone:
-					if err := subs.Delete(ctx, sub.Endpoint); err != nil {
-						s.log().Error("push: delete subscription", "err", err)
-					}
-				}
-			}
 			sent++
+			slots <- struct{}{}
+			wg.Add(1)
+			go func() {
+				defer func() { <-slots; wg.Done() }()
+				s.sendBatch(ctx, subs, b.Subscriptions, body)
+			}()
 		}
+		wg.Wait()
 		if len(batches) < DueLimit {
 			return sent
+		}
+	}
+}
+
+// sendBatch sends one person's notification to each of their devices.
+func (s *Sender) sendBatch(ctx context.Context, subs Subscriptions, to []Subscription, body []byte) {
+	sendCtx, cancel := context.WithTimeout(ctx, PersonTimeout)
+	defer cancel()
+	for _, sub := range to {
+		if sendCtx.Err() != nil {
+			s.log().Warn("push: out of time for this person's other devices")
+			return
+		}
+		switch s.Send(sendCtx, sub, body) {
+		case Delivered:
+			if err := subs.MarkSuccess(ctx, sub.Endpoint); err != nil {
+				s.log().Error("push: record delivery", "err", err)
+			}
+		case Gone:
+			if err := subs.Delete(ctx, sub.Endpoint); err != nil {
+				s.log().Error("push: delete subscription", "err", err)
+			}
 		}
 	}
 }

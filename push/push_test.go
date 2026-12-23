@@ -372,7 +372,10 @@ func TestCheckEndpoint(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"http://fcm.googleapis.com/x", "https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://127.0.0.1/x", "https://notgoogle.com/x",
-		"https://fcm.googleapis.com:8443/x", "https://user@fcm.googleapis.com/x", "not a url", "https://evilgoogleapis.com/x"} {
+		"https://fcm.googleapis.com:8443/x", "https://user@fcm.googleapis.com/x", "not a url", "https://evilgoogleapis.com/x",
+		// Google's domains also run other people's code.
+		"https://script.google.com/macros/s/x/exec", "https://storage.googleapis.com/bucket/x", "https://fcm.googleapis.com/fcm/send/../../x",
+		"https://script.google.com/fcm/send/%2e%2e/%2e%2e/macros/s/x/exec"} {
 		if err := push.CheckEndpoint(bad, push.DefaultHosts); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
@@ -408,6 +411,7 @@ func TestDecodeSubscription(t *testing.T) {
 		"unknown field": js(good, p256, auth, `,"x":1`),
 		"evil host":     js("https://evil.example/x", p256, auth, ""),
 		"short p256dh":  js(good, base64.RawURLEncoding.EncodeToString(make([]byte, 64)), auth, ""),
+		"not on curve":  js(good, base64.RawURLEncoding.EncodeToString(append([]byte{4}, make([]byte, 64)...)), auth, ""),
 		"short auth":    js(good, p256, base64.RawURLEncoding.EncodeToString(make([]byte, 8)), ""),
 	} {
 		if _, err := push.DecodeSubscription(data, nil); !errors.Is(err, push.ErrBadSubscription) {
@@ -432,5 +436,48 @@ func TestSchema(t *testing.T) {
 		if !strings.Contains(push.Schema, s) {
 			t.Errorf("schema lacks %q", s)
 		}
+	}
+}
+
+// A key no push can be encrypted for is a dead subscription, not one to
+// retry.
+func TestSendBadKey(t *testing.T) {
+	mock := newMock(t)
+	s, slept := sender(t, mock)
+	sub := mock.subscribe(t, "fcm.googleapis.com")
+	sub.P256dh = base64.RawURLEncoding.EncodeToString(append([]byte{4}, make([]byte, 64)...))
+	if r := s.Send(context.Background(), sub, []byte("{}")); r != push.Gone {
+		t.Fatalf("Send = %v, want gone", r)
+	}
+	if len(*slept) != 0 || len(mock.all()) != 0 {
+		t.Fatalf("slept %v, sent %d", *slept, len(mock.all()))
+	}
+}
+
+// One person's stuck device holds up nobody else.
+func TestRunOnceOneStuckPerson(t *testing.T) {
+	mock := newMock(t)
+	s, _ := sender(t, mock)
+	stuck, fine := mock.subscribe(t, "updates.push.services.mozilla.com"), mock.subscribe(t, "fcm.googleapis.com")
+	release, delivered := make(chan struct{}), make(chan struct{})
+	mock.reply = func(_ int, r *http.Request) (int, http.Header) {
+		if strings.Contains(r.Host, "mozilla") {
+			<-release
+		} else {
+			close(delivered)
+		}
+		return http.StatusCreated, nil
+	}
+	f := &fakeSubs{batches: [][]push.Batch{{{Subscriptions: []push.Subscription{stuck}}, {Subscriptions: []push.Subscription{fine}}}}}
+	done := make(chan int)
+	go func() { done <- s.RunOnce(context.Background(), f) }()
+	select {
+	case <-delivered:
+	case <-time.After(10 * time.Second):
+		t.Error("the second person waited for the first")
+	}
+	close(release)
+	if n := <-done; n != 2 || len(f.success) != 2 {
+		t.Fatalf("sent %d, delivered %v", n, f.success)
 	}
 }
